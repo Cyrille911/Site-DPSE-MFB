@@ -1091,3 +1091,93 @@ class QuarterlyReport(models.Model):
 
     def __str__(self):
         return f"Rapport {self.trimestre} {self.annee} - {self.plan.reference}"
+
+
+class ExclusionPAO(models.Model):
+    """Élément du PAS (axe, effet, produit, action ou activité) retiré du suivi d'une année donnée.
+
+    N'affecte que la matrice opérationnelle de l'année : le PAS et la matrice globale restent inchangés.
+    """
+    NIVEAUX = [
+        ('axe', 'Axe'),
+        ('effet', 'Effet'),
+        ('produit', 'Produit'),
+        ('action', 'Action'),
+        ('activite', 'Activité'),
+    ]
+
+    plan = models.ForeignKey(PlanAction, on_delete=models.CASCADE, related_name='exclusions_pao')
+    annee = models.PositiveIntegerField()
+    niveau = models.CharField(max_length=10, choices=NIVEAUX)
+    objet_id = models.PositiveIntegerField()
+    cree_par = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='exclusions_pao'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Exclusion du PAO"
+        verbose_name_plural = "Exclusions du PAO"
+        unique_together = ['plan', 'annee', 'niveau', 'objet_id']
+
+    def __str__(self):
+        return f"{self.get_niveau_display()} #{self.objet_id} retiré du PAO {self.annee} ({self.plan.reference})"
+
+
+class ExclusionsAnnee:
+    """Vue mémoire des exclusions d'un plan pour une année : tests d'appartenance sans requête supplémentaire."""
+    NIVEAUX = [n for n, _ in ExclusionPAO.NIVEAUX]
+
+    def __init__(self, plan, annee):
+        self.plan = plan
+        self.annee = int(annee)
+        self.ids = {n: set() for n in self.NIVEAUX}
+        for niveau, objet_id in ExclusionPAO.objects.filter(plan=plan, annee=self.annee).values_list('niveau', 'objet_id'):
+            self.ids[niveau].add(objet_id)
+
+    def __bool__(self):
+        return any(self.ids.values())
+
+    @property
+    def total(self):
+        return sum(len(s) for s in self.ids.values())
+
+    def est_exclu(self, niveau, objet_id):
+        """Exclusion directe de l'élément (les descendants sont ignorés lors du parcours hiérarchique)."""
+        return objet_id in self.ids[niveau]
+
+    def activite_exclue(self, activite):
+        """Exclusion directe ou héritée d'un ancêtre (nécessite action__produit__effet en select_related)."""
+        action = activite.action
+        produit = action.produit
+        return (
+            activite.id in self.ids['activite']
+            or action.id in self.ids['action']
+            or produit.id in self.ids['produit']
+            or produit.effet_id in self.ids['effet']
+            or produit.effet.axe_id in self.ids['axe']
+        )
+
+    def q_activites_exclues(self):
+        """Filtre Q sélectionnant les activités exclues (directement ou via un ancêtre)."""
+        from django.db.models import Q
+        return (
+            Q(id__in=self.ids['activite'])
+            | Q(action_id__in=self.ids['action'])
+            | Q(action__produit_id__in=self.ids['produit'])
+            | Q(action__produit__effet_id__in=self.ids['effet'])
+            | Q(action__produit__effet__axe_id__in=self.ids['axe'])
+        )
+
+    def remplacer(self, selection, user=None):
+        """Remplace les exclusions de l'année par `selection` : dict niveau -> iterable d'ids."""
+        ExclusionPAO.objects.filter(plan=self.plan, annee=self.annee).delete()
+        ExclusionPAO.objects.bulk_create([
+            ExclusionPAO(plan=self.plan, annee=self.annee, niveau=niveau, objet_id=int(oid), cree_par=user)
+            for niveau in self.NIVEAUX for oid in selection.get(niveau, [])
+        ])
+        self.ids = {n: set(int(x) for x in selection.get(n, [])) for n in self.NIVEAUX}

@@ -1,7 +1,7 @@
 # Modules Django
 from django.shortcuts import render, get_object_or_404, redirect
 from django.urls import reverse
-from .models import PlanAction, Axe, Effet, IndicateurEffet, Produit, IndicateurProduit, Action, Activite, ActiviteLog, PreuveRealisation, QuarterlyReport
+from .models import PlanAction, Axe, Effet, IndicateurEffet, Produit, IndicateurProduit, Action, Activite, ActiviteLog, PreuveRealisation, QuarterlyReport, ExclusionsAnnee
 from django.core.exceptions import ValidationError
 from .tasks import generate_quarterly_report
 from django.http import JsonResponse, HttpResponse
@@ -744,7 +744,8 @@ def pao_list(request, plan_id):
     return render(request, 'planning/pao_list.html', {
         'plan': plan,
         'paos': paos,
-        'entity': entity
+        'entity': entity,
+        'annee_fin': plan.annee_debut + plan.horizon - 1,
     })
 
 @login_required(login_url='connexion_membre')
@@ -760,7 +761,9 @@ def manage_activities(request, plan_id, entity):
     filters = Q(action__produit__effet__axe__plan=plan)
     filters &= Q(structure=request.user.entity) | Q(structure='', point_focal__entity=request.user.entity)
     
-    activites = Activite.objects.filter(filters).distinct().prefetch_related('preuves')
+    # Les éléments retirés de la matrice opérationnelle de l'année ne sont pas suivis
+    exclusions = ExclusionsAnnee(plan, annee)
+    activites = Activite.objects.filter(filters).exclude(exclusions.q_activites_exclues()).distinct().prefetch_related('preuves')
 
     is_responsable = any(a.responsable == request.user for a in activites)
     is_point_focal = any(a.point_focal == request.user for a in activites)
@@ -777,6 +780,8 @@ def manage_activities(request, plan_id, entity):
 
         if activite.get_structure() != request.user.entity:
             return JsonResponse({'success': False, 'message': "Activité hors de votre structure."})
+        if not activites.filter(id=activite.id).exists():
+            return JsonResponse({'success': False, 'message': f"Cette activité n'est pas suivie dans la matrice opérationnelle {annee}."})
 
         horizon = plan.horizon
         for attr in ['realisation', 'etat_avancement', 'commentaire', 'commentaire_se', 'status', 'matrix_status', 'pending_changes', 'proposed_changes']:
@@ -934,6 +939,7 @@ def track_execution_list(request, plan_id):
     context = {
         'plan': plan,
         'paos': paos,
+        'annee_fin': plan.annee_debut + plan.horizon - 1,
     }
     return render(request, 'planning/track_execution_list.html', context)
 
@@ -958,9 +964,10 @@ def track_execution_detail(request, plan_id):
     index = annee - plan.annee_debut
 
     pao_statut = plan.statut_pao[index]
+    exclusions = ExclusionsAnnee(plan, annee)
     activites = Activite.objects.filter(
         action__produit__effet__axe__plan=plan
-    ).select_related('responsable', 'point_focal', 'action__produit__effet').prefetch_related('preuves')
+    ).exclude(exclusions.q_activites_exclues()).select_related('responsable', 'point_focal', 'action__produit__effet').prefetch_related('preuves')
 
     # Filtrer les activités
     modified_activite_ids = []
@@ -994,6 +1001,7 @@ def track_execution_detail(request, plan_id):
                 'form': PaoStatusForm(initial={'statut': plan.statut_pao[index]}),
                 'activites_by_entity': {},
                 'is_se': is_se,
+                'nb_exclus': exclusions.total,
             })
 
         elif 'submit' in data:
@@ -1119,6 +1127,7 @@ def track_execution_detail(request, plan_id):
         'activites_by_entity': activites_by_entity,
         'is_se': is_se,
         'current_user': request.user.username,
+        'nb_exclus': exclusions.total,
     }
     return render(request, 'planning/track_execution_detail.html', context)
 
@@ -1129,6 +1138,9 @@ def operational_plan_matrix(request, plan_id, annee):
     if annee not in annees:
         annee = annees[0]
     annee_index = annees.index(annee)
+
+    # Éléments retirés de la matrice opérationnelle de cette année (le PAS reste inchangé)
+    exclusions = ExclusionsAnnee(plan, annee)
 
     # Filtres sélectionnés (vides = tout)
     sel = {g: set(request.GET.getlist(g)) for g in ['axe', 'effet', 'produit', 'type', 'structure']}
@@ -1162,6 +1174,7 @@ def operational_plan_matrix(request, plan_id, annee):
 
         return {
             'id': activite.id,
+            'reference': activite.reference,
             'titre': activite.titre,
             'type': activite.type or 'N/A',
             'indicateur_label': activite.indicateur_label or 'N/A',
@@ -1197,31 +1210,35 @@ def operational_plan_matrix(request, plan_id, annee):
     axes_data = []
 
     for axe in axes:
-        if not garde('axe', axe.titre):
+        if not garde('axe', axe.titre) or exclusions.est_exclu('axe', axe.id):
             continue
         effets_data = []
         for effet in axe.axe_effet.all():
-            if not garde('effet', effet.titre):
+            if not garde('effet', effet.titre) or exclusions.est_exclu('effet', effet.id):
                 continue
             produits_data = []
             for produit in effet.effet_produit.all():
-                if not garde('produit', produit.titre):
+                if not garde('produit', produit.titre) or exclusions.est_exclu('produit', produit.id):
                     continue
                 actions_data = []
                 for action in produit.produit_action.all():
+                    if exclusions.est_exclu('action', action.id):
+                        continue
                     activites_data = [
-                        d for d in (activite_data(a) for a in action.action_activite.all())
+                        d for d in (activite_data(a) for a in action.action_activite.all() if not exclusions.est_exclu('activite', a.id))
                         if garde('type', d['type']) and garde('structure', d['structure'])
                     ]
                     if activites_data:
                         actions_data.append({
                             'titre': action.titre,
+                            'reference': action.reference,
                             'cout': sum(a['cout'] for a in activites_data),
                             'activites': activites_data,
                         })
                 if actions_data:
                     produits_data.append({
                         'titre': produit.titre,
+                        'reference': produit.reference,
                         'cout': sum(a['cout'] for a in actions_data),
                         'actions': actions_data,
                         'indicateurs': indicateurs_annee(produit),
@@ -1229,6 +1246,7 @@ def operational_plan_matrix(request, plan_id, annee):
             if produits_data:
                 effets_data.append({
                     'titre': effet.titre,
+                    'reference': effet.reference,
                     'cout': sum(p['cout'] for p in produits_data),
                     'produits': produits_data,
                     'indicateurs': indicateurs_annee(effet),
@@ -1236,16 +1254,21 @@ def operational_plan_matrix(request, plan_id, annee):
         if effets_data:
             axes_data.append({
                 'titre': axe.titre,
+                'reference': axe.reference,
                 'cout': sum(e['cout'] for e in effets_data),
                 'effets': effets_data,
             })
 
-    # Options de filtre (optimisées pour éviter les doublons)
-    effets = Effet.objects.filter(axe__plan=plan).distinct()
-    produits = Produit.objects.filter(effet__axe__plan=plan).distinct()
-    types = Activite.objects.filter(action__produit__effet__axe__plan=plan).values_list('type', flat=True).distinct()
+    # Options de filtre (optimisées pour éviter les doublons), limitées aux éléments suivis cette année
+    axes_suivis = [a for a in axes if not exclusions.est_exclu('axe', a.id)]
+    effets = Effet.objects.filter(axe__plan=plan).exclude(Q(id__in=exclusions.ids['effet']) | Q(axe_id__in=exclusions.ids['axe'])).distinct()
+    produits = Produit.objects.filter(effet__axe__plan=plan).exclude(
+        Q(id__in=exclusions.ids['produit']) | Q(effet_id__in=exclusions.ids['effet']) | Q(effet__axe_id__in=exclusions.ids['axe'])
+    ).distinct()
+    activites_suivies = Activite.objects.filter(action__produit__effet__axe__plan=plan).exclude(exclusions.q_activites_exclues())
+    types = activites_suivies.values_list('type', flat=True).distinct()
     structures = sorted(set(
-        a.get_structure() for a in Activite.objects.filter(action__produit__effet__axe__plan=plan).select_related('point_focal', 'responsable')
+        a.get_structure() for a in activites_suivies.select_related('point_focal', 'responsable')
     ))
 
     # Réponse AJAX
@@ -1263,13 +1286,14 @@ def operational_plan_matrix(request, plan_id, annee):
         'plan': plan,
         'impact': plan.impact or 'Impact non défini',
         'axes': axes_data,
-        'axe_list': [{'id': a.id, 'titre': a.titre} for a in axes],
+        'axe_list': [{'id': a.id, 'titre': a.titre} for a in axes_suivis],
         'effet_list': [{'id': e.id, 'titre': e.titre} for e in effets],
         'produit_list': [{'id': p.id, 'titre': p.titre} for p in produits],
         'types': list(types.exclude(type__isnull=True)),
         'structures': structures,
         'annees': annees,
         'annee': annee,
+        'nb_exclus': exclusions.total,
     }
     filter_groups = [
         {'group': 'axe', 'label': 'Filtrer par axe', 'items': context['axe_list'], 'col_width': 4},
@@ -1297,6 +1321,7 @@ def rapport_word(request, plan_id, annee):
     if annee not in annees:
         annee = annees[0]
     annee_index = annees.index(annee)
+    exclusions = ExclusionsAnnee(plan, annee)
 
     # Récupérer toutes les activités de ce plan pour cette année
     axes = Axe.objects.filter(plan=plan).prefetch_related(
@@ -1305,18 +1330,28 @@ def rapport_word(request, plan_id, annee):
         'axe_effet__effet_produit__produit_action__action_activite__preuves',
     )
 
-    # Construire la hiérarchie avec les activités classées par statut
+    # Construire la hiérarchie avec les activités classées par statut (hors éléments retirés du suivi de l'année)
     def build_hierarchy(status_filter):
         """Construit la hiérarchie axe/effet/produit pour un filtre de statut donné."""
         result = []
         for axe in axes:
+            if exclusions.est_exclu('axe', axe.id):
+                continue
             axe_data = {'titre': axe.titre, 'reference': axe.reference, 'effets': []}
             for effet in axe.axe_effet.all():
+                if exclusions.est_exclu('effet', effet.id):
+                    continue
                 effet_data = {'titre': effet.titre, 'reference': effet.reference, 'produits': []}
                 for produit in effet.effet_produit.all():
+                    if exclusions.est_exclu('produit', produit.id):
+                        continue
                     produit_data = {'titre': produit.titre, 'reference': produit.reference, 'activites': []}
                     for action in produit.produit_action.all():
+                        if exclusions.est_exclu('action', action.id):
+                            continue
                         for activite in action.action_activite.all():
+                            if exclusions.est_exclu('activite', activite.id):
+                                continue
                             # Vérifier que le statut existe pour cette année
                             if activite.status and len(activite.status) > annee_index:
                                 if activite.status[annee_index] in status_filter:
@@ -1469,8 +1504,9 @@ def performance_matrix(request, plan_id, annee):
     if annee not in annees:
         annee = annees[0]
     annee_index = annees.index(annee)
+    exclusions = ExclusionsAnnee(plan, annee)
 
-    # Construire la hiérarchie Axe → Effet → Produit avec indicateurs
+    # Construire la hiérarchie Axe → Effet → Produit avec indicateurs (hors éléments retirés du suivi de l'année)
     axes = Axe.objects.filter(plan=plan).prefetch_related(
         'axe_effet__indicateurs',
         'axe_effet__effet_produit__indicateurs'
@@ -1478,8 +1514,12 @@ def performance_matrix(request, plan_id, annee):
 
     axes_data = []
     for num_axe, axe in enumerate(axes, 1):
+        if exclusions.est_exclu('axe', axe.id):
+            continue
         effets_data = []
         for num_effet, effet in enumerate(axe.axe_effet.all(), 1):
+            if exclusions.est_exclu('effet', effet.id):
+                continue
             ref_effet = f"{num_axe}.{num_effet}"
             indicateurs_effet = []
             for ind in effet.indicateurs.all():
@@ -1493,6 +1533,8 @@ def performance_matrix(request, plan_id, annee):
 
             produits_data = []
             for num_produit, produit in enumerate(effet.effet_produit.all(), 1):
+                if exclusions.est_exclu('produit', produit.id):
+                    continue
                 indicateurs_produit = []
                 for ind in produit.indicateurs.all():
                     cible_val = ind.cibles[annee_index] if ind.cibles and len(ind.cibles) > annee_index else ''
@@ -1553,8 +1595,142 @@ def hierarchy_review(request, plan_id):
     context = {
         'plan': plan,
         'paos': paos,
+        'annee_fin': plan.annee_debut + plan.horizon - 1,
     }
     return render(request, 'planning/hierarchy_review.html', context)
+
+
+def _hierarchie_plan(plan):
+    """Axes du plan avec toute la hiérarchie préchargée (effets → produits → actions → activités)."""
+    return Axe.objects.filter(plan=plan).order_by('id').prefetch_related(
+        'axe_effet__effet_produit__produit_action__action_activite__point_focal',
+        'axe_effet__effet_produit__produit_action__action_activite__responsable',
+    )
+
+
+@login_required(login_url='connexion_membre')
+def edit_operational_matrix(request, plan_id, annee):
+    """Retrait / réintégration d'éléments du PAS dans la matrice opérationnelle d'une année (SE uniquement)."""
+    plan = get_object_or_404(PlanAction, id=plan_id)
+    if request.user.role != 'suiveur_evaluateur':
+        return render(request, 'planning/access_denied.html', {'plan': plan})
+
+    annees = [plan.annee_debut + i for i in range(plan.horizon)]
+    if annee not in annees:
+        messages.error(request, "Année invalide pour ce plan.")
+        return render(request, 'planning/access_denied.html', {'message': "Année invalide pour ce plan.", 'plan': plan})
+
+    exclusions = ExclusionsAnnee(plan, annee)
+
+    if request.method == 'POST':
+        # Les cases cochées = éléments suivis ; tout élément présent mais non coché est retiré
+        selection = {}
+        for niveau in ExclusionsAnnee.NIVEAUX:
+            tous = set(int(x) for x in request.POST.getlist(f'{niveau}_ids'))
+            suivis = set(int(x) for x in request.POST.getlist(f'suivi_{niveau}'))
+            selection[niveau] = tous - suivis
+        exclusions.remplacer(selection, user=request.user)
+        messages.success(request, f"Matrice opérationnelle {annee} mise à jour : {exclusions.total} élément(s) retiré(s) du suivi.")
+        return redirect(f"{reverse('track_execution_detail', args=[plan.id])}?annee={annee}")
+
+    # Lignes aplaties pour le template : niveau, id, référence, titre, exclu (direct), ancêtre exclu
+    lignes = []
+
+    def ajouter(niveau, obj, reference, titre, parent_exclu):
+        exclu = exclusions.est_exclu(niveau, obj.id)
+        lignes.append({
+            'niveau': niveau, 'id': obj.id, 'reference': reference, 'titre': titre,
+            'exclu': exclu, 'herite': parent_exclu,
+        })
+        return exclu or parent_exclu
+
+    for a, axe in enumerate(_hierarchie_plan(plan), 1):
+        ex_axe = ajouter('axe', axe, f"Axe {a}", axe.titre, False)
+        for e, effet in enumerate(axe.axe_effet.all(), 1):
+            ex_effet = ajouter('effet', effet, f"Effet {a}.{e}", effet.titre, ex_axe)
+            for p, produit in enumerate(effet.effet_produit.all(), 1):
+                ex_produit = ajouter('produit', produit, f"Produit {a}.{e}.{p}", produit.titre, ex_effet)
+                for ac, action in enumerate(produit.produit_action.all(), 1):
+                    ex_action = ajouter('action', action, f"Action {a}.{e}.{p}.{ac}", action.titre, ex_produit)
+                    for act, activite in enumerate(action.action_activite.all(), 1):
+                        ajouter('activite', activite, f"Activité {a}.{e}.{p}.{ac}.{act}",
+                                f"{activite.titre} — {activite.get_structure()}", ex_action)
+
+    return render(request, 'planning/edit_operational_matrix.html', {
+        'plan': plan,
+        'annee': annee,
+        'lignes': lignes,
+        'nb_exclus': exclusions.total,
+    })
+
+
+def _statut_consolide(statuts):
+    """Statut d'une activité sur toute la période : Réalisée si réalisée une année, sinon dernier statut renseigné."""
+    statuts = [s for s in (statuts or []) if s]
+    if 'Réalisée' in statuts:
+        return 'Réalisée'
+    for s in reversed(statuts):
+        if s != 'Non entamée':
+            return s
+    return 'Non entamée'
+
+
+def global_plan_matrix(request, plan_id):
+    """Matrice de suivi du plan global sur toute la période (sans les exclusions annuelles)."""
+    plan = get_object_or_404(PlanAction, id=plan_id)
+    annees = [plan.annee_debut + i for i in range(plan.horizon)]
+
+    def somme(liste):
+        return round(sum(float(x or 0) for x in (liste or [])), 2)
+
+    def valeur_fin(liste):
+        """Valeur de l'année de clôture (dernier élément aligné sur l'horizon)."""
+        aligne = (list(liste or []) + [''] * plan.horizon)[:plan.horizon]
+        return aligne[-1] or ''
+
+    def indicateurs_periode(objet):
+        """Indicateurs d'un effet/produit : référence de départ et cible de l'année de clôture."""
+        return [{
+            'label': ind.label,
+            'reference': ind.reference,
+            'cible_fin': valeur_fin(ind.cibles),
+        } for ind in objet.indicateurs.all()]
+
+    axes_data = []
+    for axe in _hierarchie_plan(plan).prefetch_related('axe_effet__indicateurs', 'axe_effet__effet_produit__indicateurs'):
+        effets_data = []
+        for effet in axe.axe_effet.all():
+            produits_data = []
+            for produit in effet.effet_produit.all():
+                actions_data = []
+                for action in produit.produit_action.all():
+                    activites_data = [{
+                        'reference': act.reference,
+                        'titre': act.titre,
+                        'type': act.type or 'N/A',
+                        'indicateur_label': act.indicateur_label or 'N/A',
+                        'indicateur_reference': act.indicateur_reference or 'N/A',
+                        'cible_fin': valeur_fin(act.cibles),
+                        'realisation_fin': valeur_fin(act.realisation),
+                        'structure': act.get_structure(),
+                        'status': _statut_consolide(act.status),
+                        'statuts_annees': (list(act.status or []) + [''] * plan.horizon)[:plan.horizon],
+                        'programme': getattr(act.point_focal, 'program', None) or 'N/A',
+                        'cout': somme(act.couts),
+                    } for act in action.action_activite.all()]
+                    actions_data.append({'reference': action.reference, 'titre': action.titre, 'cout': sum(a['cout'] for a in activites_data), 'activites': activites_data})
+                produits_data.append({'reference': produit.reference, 'titre': produit.titre, 'cout': sum(a['cout'] for a in actions_data), 'actions': actions_data, 'indicateurs': indicateurs_periode(produit)})
+            effets_data.append({'reference': effet.reference, 'titre': effet.titre, 'cout': sum(p['cout'] for p in produits_data), 'produits': produits_data, 'indicateurs': indicateurs_periode(effet)})
+        axes_data.append({'reference': axe.reference, 'titre': axe.titre, 'cout': sum(e['cout'] for e in effets_data), 'effets': effets_data})
+
+    return render(request, 'planning/global_plan_matrix.html', {
+        'plan': plan,
+        'impact': plan.impact or 'Impact non défini',
+        'axes': axes_data,
+        'annees': annees,
+        'annee_debut': annees[0],
+        'annee_fin': annees[-1],
+    })
 
 
 def _annees_plan_activite(activite):

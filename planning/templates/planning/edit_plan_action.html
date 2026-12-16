@@ -87,7 +87,7 @@ Modification du Plan d'Actions
                                                             <input type="text" class="form-control form-control-sm" name="indicateur_effet_reference_{{ axe.reference }}_{{ effet.reference|remove_prefix:axe.reference }}_{{ forloop.counter }}" value="{{ ind.reference }}">
                                                         </div>
                                                         <div class="col-md-2 mb-2 d-flex align-items-end">
-                                                            <button type="button" class="btn btn-sm btn-outline-danger" onclick="this.closest('.card').remove()">Suppr.</button>
+                                                            <button type="button" class="btn btn-sm btn-outline-danger" onclick="supprimerIndicateur(this)">Suppr.</button>
                                                         </div>
                                                     </div>
                                                     <div class="row">
@@ -130,7 +130,7 @@ Modification du Plan d'Actions
                                                                         <input type="text" class="form-control form-control-sm" name="indicateur_produit_reference_{{ axe.reference }}_{{ effet.reference|remove_prefix:axe.reference }}_{{ produit.reference|remove_prefix:effet.reference }}_{{ forloop.counter }}" value="{{ ind.reference }}">
                                                                     </div>
                                                                     <div class="col-md-2 mb-2 d-flex align-items-end">
-                                                                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="this.closest('.card').remove()">Suppr.</button>
+                                                                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="supprimerIndicateur(this)">Suppr.</button>
                                                                     </div>
                                                                 </div>
                                                                 <div class="row">
@@ -395,6 +395,15 @@ Modification du Plan d'Actions
         function generateCiblesPeriodesCouts(anneeDepart, horizon, axeNum, effetNum, produitNum, actionNum, activiteNum) {
             let container = document.getElementById(`cibles_periodes_couts_${axeNum}_${effetNum}_${produitNum}_${actionNum}_${activiteNum}`);
             if (!container) return;
+
+            // Sauvegarder les valeurs déjà saisies (par index d'année) avant de régénérer
+            const existing = {};
+            container.querySelectorAll('textarea[name], input[name]').forEach(el => {
+                const parts = el.name.split('_');
+                if (el.name.startsWith('cible_')) existing[`cible_${parts[6]}`] = el.value;
+                else if (el.name.startsWith('cout_')) existing[`cout_${parts[6]}`] = el.value;
+                else if (el.name.startsWith('periode_')) existing[`periode_${parts[6]}_${parts[7]}`] = el.checked;
+            });
             container.innerHTML = "";
 
             for (let i = 0; i < horizon; i++) {
@@ -409,6 +418,7 @@ Modification du Plan d'Actions
                         name="cible_${axeNum}_${effetNum}_${produitNum}_${actionNum}_${activiteNum}_${i}" 
                         placeholder="Cible ${anneeDepart + i}"></textarea>
                 `;
+                cibleCol.querySelector('textarea').value = existing[`cible_${i}`] || '';
 
                 let coutCol = document.createElement("div");
                 coutCol.className = "col-md-3";
@@ -418,6 +428,7 @@ Modification du Plan d'Actions
                         name="cout_${axeNum}_${effetNum}_${produitNum}_${actionNum}_${activiteNum}_${i}" 
                         placeholder="Coût ${anneeDepart + i}" step="0.01" min="0">
                 `;
+                coutCol.querySelector('input').value = existing[`cout_${i}`] || '';
 
                 let periodesCol = document.createElement("div");
                 periodesCol.className = "col-md-5";
@@ -434,6 +445,9 @@ Modification du Plan d'Actions
                         `).join('')}
                     </div>
                 `;
+                periodesCol.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+                    cb.checked = !!existing[`periode_${i}_${cb.value}`];
+                });
 
                 yearContainer.appendChild(cibleCol);
                 yearContainer.appendChild(coutCol);
@@ -441,7 +455,7 @@ Modification du Plan d'Actions
                 container.appendChild(yearContainer);
             }
 
-            document.querySelectorAll(".cible-textarea").forEach(textarea => {
+            container.querySelectorAll(".cible-textarea").forEach(textarea => {
                 textarea.addEventListener("input", function() {
                     this.style.height = "auto";
                     this.style.height = `${this.scrollHeight}px`;
@@ -699,6 +713,43 @@ Modification du Plan d'Actions
             rebuildIndices();
         }
 
+        // Renommer un champ caché d'identifiant sans toucher à sa valeur
+        function renommerIdCache(el, prefix, indices) {
+            const hidden = el.querySelector(`:scope > input[type="hidden"][name^="${prefix}_"]`);
+            if (hidden) hidden.name = `${prefix}_${indices}`;
+        }
+
+        // Renuméroter les indicateurs (effet ou produit) d'un élément et retourner leur nombre
+        function renumeroterIndicateurs(parentEl, type, indices) {
+            const div = parentEl.querySelector(`[id^="indicateurs_${type}_"]`);
+            if (!div) return 0;
+            const key = indices.join('_');
+            div.id = `indicateurs_${type}_${key}`;
+            const addBtn = div.nextElementSibling;
+            if (addBtn && addBtn.tagName === 'BUTTON') {
+                const fn = type === 'effet' ? 'ajouterIndicateurEffet' : 'ajouterIndicateurProduit';
+                addBtn.setAttribute('onclick', `${fn}(${indices.map(i => `'${i}'`).join(', ')})`);
+            }
+            const cards = div.children;
+            for (let k = 0; k < cards.length; k++) {
+                const n = k + 1;
+                cards[k].id = `indicateur_${type}_${key}_${n}`;
+                cards[k].querySelectorAll('input[name]').forEach(input => {
+                    const m = input.name.match(/^indicateur_(effet|produit)_(label|reference|cible)_/);
+                    if (!m) return;
+                    if (m[2] === 'cible') input.name = `indicateur_${type}_cible_${key}_${n}_${input.name.split('_').pop()}`;
+                    else input.name = `indicateur_${type}_${m[2]}_${key}_${n}`;
+                });
+            }
+            return cards.length;
+        }
+
+        // Supprimer un indicateur puis renuméroter
+        function supprimerIndicateur(btn) {
+            btn.closest('.card').remove();
+            rebuildIndices();
+        }
+
         // Reconstruire les indices après suppression
         function rebuildIndices() {
             const axesContainer = document.getElementById('axes');
@@ -708,6 +759,8 @@ Modification du Plan d'Actions
             const newProduitCounts = {};
             const newActionCounts = {};
             const newActiviteCounts = {};
+            const newIndicateurEffetCounts = {};
+            const newIndicateurProduitCounts = {};
 
             for (let a = 0; a < axeElements.length; a++) {
                 const axeEl = axeElements[a];
@@ -715,6 +768,7 @@ Modification du Plan d'Actions
                 axeEl.id = `axe_${newAxeNum}`;
                 axeEl.querySelector('h3').textContent = `Axe ${newAxeNum}`;
                 axeEl.querySelector('h3').id = `axe_id_${newAxeNum}`;
+                renommerIdCache(axeEl, 'axe_id', `${newAxeNum}`);
                 const axeInput = axeEl.querySelector(`input[id^="axe_titre_"]`);
                 if (axeInput) {
                     axeInput.id = `axe_titre_${newAxeNum}`;
@@ -745,6 +799,8 @@ Modification du Plan d'Actions
                     effetEl.id = `effet_${newAxeNum}_${newEffetNum}`;
                     effetEl.querySelector('h4').textContent = `Effet ${newAxeNum}.${newEffetNum}`;
                     effetEl.querySelector('h4').id = `effet_id_${newAxeNum}_${newEffetNum}`;
+                    renommerIdCache(effetEl, 'effet_id', `${newAxeNum}_${newEffetNum}`);
+                    newIndicateurEffetCounts[`${newAxeNum}_${newEffetNum}`] = renumeroterIndicateurs(effetEl, 'effet', [newAxeNum, newEffetNum]);
                     const effetInput = effetEl.querySelector(`input[id^="effet_titre_"]`);
                     if (effetInput) {
                         effetInput.id = `effet_titre_${newAxeNum}_${newEffetNum}`;
@@ -773,6 +829,8 @@ Modification du Plan d'Actions
                         produitEl.id = `produit_${newAxeNum}_${newEffetNum}_${newProduitNum}`;
                         produitEl.querySelector('h5').textContent = `Produit ${newAxeNum}.${newEffetNum}.${newProduitNum}`;
                         produitEl.querySelector('h5').id = `produit_id_${newAxeNum}_${newEffetNum}_${newProduitNum}`;
+                        renommerIdCache(produitEl, 'produit_id', `${newAxeNum}_${newEffetNum}_${newProduitNum}`);
+                        newIndicateurProduitCounts[`${newAxeNum}_${newEffetNum}_${newProduitNum}`] = renumeroterIndicateurs(produitEl, 'produit', [newAxeNum, newEffetNum, newProduitNum]);
                         const produitInput = produitEl.querySelector(`input[id^="produit_titre_"]`);
                         if (produitInput) {
                             produitInput.id = `produit_titre_${newAxeNum}_${newEffetNum}_${newProduitNum}`;
@@ -801,6 +859,7 @@ Modification du Plan d'Actions
                             actionEl.id = `action_${newAxeNum}_${newEffetNum}_${newProduitNum}_${newActionNum}`;
                             actionEl.querySelector('h6').textContent = `Action ${newAxeNum}.${newEffetNum}.${newProduitNum}.${newActionNum}`;
                             actionEl.querySelector('h6').id = `action_id_${newAxeNum}_${newEffetNum}_${newProduitNum}_${newActionNum}`;
+                            renommerIdCache(actionEl, 'action_id', `${newAxeNum}_${newEffetNum}_${newProduitNum}_${newActionNum}`);
                             const actionInput = actionEl.querySelector(`input[id^="action_titre_"]`);
                             if (actionInput) {
                                 actionInput.id = `action_titre_${newAxeNum}_${newEffetNum}_${newProduitNum}_${newActionNum}`;
@@ -858,6 +917,8 @@ Modification du Plan d'Actions
             produitCounts = newProduitCounts;
             actionCounts = newActionCounts;
             activiteCounts = newActiviteCounts;
+            indicateurEffetCounts = newIndicateurEffetCounts;
+            indicateurProduitCounts = newIndicateurProduitCounts;
             updateResults();
         }
 
@@ -905,7 +966,7 @@ Modification du Plan d'Actions
                         <input type="text" class="form-control form-control-sm" name="indicateur_effet_reference_${axeNum}_${effetNum}_${indNum}">
                     </div>
                     <div class="col-md-2 mb-2 d-flex align-items-end">
-                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="this.closest('.card').remove()">Suppr.</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="supprimerIndicateur(this)">Suppr.</button>
                     </div>
                 </div>
                 <div class="row">${ciblesHtml}</div>
@@ -943,7 +1004,7 @@ Modification du Plan d'Actions
                         <input type="text" class="form-control form-control-sm" name="indicateur_produit_reference_${axeNum}_${effetNum}_${produitNum}_${indNum}">
                     </div>
                     <div class="col-md-2 mb-2 d-flex align-items-end">
-                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="this.closest('.card').remove()">Suppr.</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="supprimerIndicateur(this)">Suppr.</button>
                     </div>
                 </div>
                 <div class="row">${ciblesHtml}</div>

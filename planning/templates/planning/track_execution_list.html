@@ -46,6 +46,21 @@ Suivi des Plans d'Actions Opérationnels (PAO) - {{ plan.titre }}
                 <p class="text-muted">Revenez plus tard ou vérifiez les données du plan.</p>
             </div>
         {% endfor %}
+        {% if paos %}
+            <!-- Matrice de suivi du plan global sur toute la période -->
+            <div class="col-md-4 col-sm-6 mb-4 animate-slide-up" style="animation-delay: {{ paos|length|mul:0.1 }}s;">
+                <a href="{% url 'global_plan_matrix' plan.id %}" class="card-link">
+                    <div class="card shadow-lg border-dark rounded-4 pao-card pao-card-global h-100" data-statut="Matrice globale">
+                        <div class="card-header bg-dark text-white text-center py-3">
+                            <h4 class="card-title mb-0">Plan global {{ plan.annee_debut }}–{{ annee_fin }}</h4>
+                        </div>
+                        <div class="card-body d-flex flex-column justify-content-center">
+                            <p class="text-muted mb-0 text-center">Matrice de suivi sur toute la période</p>
+                        </div>
+                    </div>
+                </a>
+            </div>
+        {% endif %}
     </div>
 
     <!-- Boutons de navigation -->

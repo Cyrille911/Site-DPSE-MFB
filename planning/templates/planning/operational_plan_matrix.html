@@ -8,7 +8,23 @@ Matrice Opérationnelle - {{ plan.titre }} - {{ annee }}
 
 {% block content %}
 <div class="container mt-4">
-    <h2 class="text-center mb-5 text-orange fw-bold animate-fade-in">Matrice Opérationnelle - {{ plan.titre }} - {{ annee }}</h2>
+    <h2 class="text-center mb-4 text-orange fw-bold animate-fade-in">Matrice Opérationnelle - {{ plan.titre }} - {{ annee }}</h2>
+
+    {% if nb_exclus or user.role == 'suiveur_evaluateur' %}
+        <div class="alert alert-light border text-center animate-fade-in d-flex justify-content-center align-items-center gap-3 flex-wrap">
+            <span>
+                {% if nb_exclus %}
+                    <strong>{{ nb_exclus }}</strong> élément{{ nb_exclus|pluralize }} du PAS retiré{{ nb_exclus|pluralize }} du suivi {{ annee }} (taux de réalisation calculé sur la matrice retenue).
+                {% else %}
+                    Tous les éléments du PAS sont suivis en {{ annee }}.
+                {% endif %}
+            </span>
+            {% if user.role == 'suiveur_evaluateur' %}
+                <a href="{% url 'edit_operational_matrix' plan.id annee %}" class="btn btn-warning btn-sm fw-bold">Modifier la matrice {{ annee }}</a>
+            {% endif %}
+            <a href="{% url 'global_plan_matrix' plan.id %}" class="btn btn-outline-dark btn-sm fw-bold">Matrice globale {{ annees.0 }}–{{ annees|last }}</a>
+        </div>
+    {% endif %}
 
     <!-- Filtres sur une seule ligne avec espacement uniforme -->
     <div class="row my-3 g-3 mx-0 animate-slide-up justify-content-between">
@@ -388,6 +404,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 row => row.style.display !== 'none'
             );
 
+            // Cellules occupées par des rowspan/colspan des lignes précédentes (ex. effets/produits à plusieurs indicateurs)
+            const occupe = new Set();
             visibleRows.forEach(tr => {
                 row++;
                 col = 0;
@@ -396,11 +414,12 @@ document.addEventListener('DOMContentLoaded', function () {
                     const rowspan = parseInt(td.getAttribute('rowspan') || '1', 10);
                     const colspan = parseInt(td.getAttribute('colspan') || '1', 10);
 
-                    // Sauter les cellules déjà occupées par rowspan précédent
-                    while (ws_pao_data[row] && ws_pao_data[row][col] !== undefined) col++;
+                    // Sauter les cellules déjà occupées par un rowspan précédent
+                    while (occupe.has(`${row},${col}`)) col++;
 
                     if (!ws_pao_data[row]) ws_pao_data[row] = [];
                     ws_pao_data[row][col] = content;
+                    for (let i = 0; i < rowspan; i++) for (let j = 0; j < colspan; j++) occupe.add(`${row + i},${col + j}`);
 
                     if (rowspan > 1 || colspan > 1) {
                         merges.push({
@@ -457,15 +476,28 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     });
 
-    function lignesIndicateurs(indicateurs) {
-        return (indicateurs || []).map(ind => `
-            <tr class="indicateur-row">
-                <td class="indicateur-bg"></td>
-                <td class="indicateur-bg" colspan="2"><em>↳ ${ind.label}</em></td>
-                <td class="indicateur-bg">${ind.reference || '—'}</td>
-                <td class="indicateur-bg">${ind.cible || '—'}</td>
-                <td class="indicateur-bg" colspan="8"></td>
-            </tr>`).join('');
+    // Ligne d'effet ou de produit : les indicateurs occupent les colonnes "Indicateur" (libellé, référence, cible) ;
+    // avec plusieurs indicateurs, les autres cellules sont fusionnées (rowspan) sur toutes les lignes d'indicateurs.
+    function ligneAvecIndicateurs(niveau, libelle, titre, cout, indicateurs) {
+        const inds = indicateurs || [];
+        if (inds.length === 0) return ligneHierarchie(niveau, libelle, titre, cout);
+        const n = inds.length;
+        const cellInd = ind => `
+                <td class="${niveau}-bg indicateur-cell">${echapper(ind.label)}</td>
+                <td class="${niveau}-bg indicateur-cell">${echapper(ind.reference) || '—'}</td>
+                <td class="${niveau}-bg indicateur-cell">${echapper(ind.cible) || '—'}</td>`;
+        let html = `
+            <tr class="hierarchy-row ${niveau}-row">
+                <td class="${niveau}-bg" rowspan="${n}">${libelle}</td>
+                <td class="${niveau}-bg" rowspan="${n}" colspan="2">${titre}</td>
+                ${cellInd(inds[0])}
+                <td class="${niveau}-bg" rowspan="${n}" colspan="6"></td>
+                <td class="${niveau}-bg" rowspan="${n}">${cout}</td>
+            </tr>`;
+        for (let i = 1; i < n; i++) {
+            html += `<tr class="hierarchy-row ${niveau}-row indicateur-suite">${cellInd(inds[i])}</tr>`;
+        }
+        return html;
     }
 
     function echapper(texte) {
@@ -501,26 +533,25 @@ document.addEventListener('DOMContentLoaded', function () {
         titresEffets = {};
         titresAxes = {};
 
+        // Les références proviennent du modèle (stables même si des éléments sont filtrés ou retirés du suivi)
         axes.forEach((axe, a) => {
-            const refAxe = `${a + 1}`;
+            const refAxe = axe.reference || `${a + 1}`;
             titresAxes[refAxe] = axe.titre;
             html += ligneHierarchie('axe', `Axe ${refAxe}`, axe.titre, axe.cout);
             axe.effets.forEach((effet, e) => {
-                const refEffet = `${refAxe}.${e + 1}`;
+                const refEffet = effet.reference || `${refAxe}.${e + 1}`;
                 titresEffets[refEffet] = effet.titre;
-                html += ligneHierarchie('effet', `Effet ${refEffet}`, effet.titre, effet.cout);
-                html += lignesIndicateurs(effet.indicateurs);
+                html += ligneAvecIndicateurs('effet', `Effet ${refEffet}`, effet.titre, effet.cout, effet.indicateurs);
                 effet.produits.forEach((produit, p) => {
-                    const refProduit = `${refEffet}.${p + 1}`;
-                    html += ligneHierarchie('produit', `Produit ${refProduit}`, produit.titre, produit.cout);
-                    html += lignesIndicateurs(produit.indicateurs);
+                    const refProduit = produit.reference || `${refEffet}.${p + 1}`;
+                    html += ligneAvecIndicateurs('produit', `Produit ${refProduit}`, produit.titre, produit.cout, produit.indicateurs);
                     produit.actions.forEach((action, ac) => {
-                        const refAction = `${refProduit}.${ac + 1}`;
+                        const refAction = action.reference || `${refProduit}.${ac + 1}`;
                         html += ligneHierarchie('action', `Action ${refAction}`, action.titre, action.cout);
                         action.activites.forEach((activite, act) => {
                             html += `
                                 <tr class="activity-row">
-                                    <td class="activite-bg">Activité ${refAction}.${act + 1}</td>
+                                    <td class="activite-bg">Activité ${activite.reference || `${refAction}.${act + 1}`}</td>
                                     <td class="activite-bg">${activite.titre}</td>
                                     <td class="activite-bg">${activite.type}</td>
                                     <td class="activite-bg">${activite.indicateur_label}</td>
@@ -739,6 +770,7 @@ document.addEventListener('DOMContentLoaded', function () {
     .action-bg { background-color: #cce5ff; }
     .activite-bg { background-color: #ffffff; }
     .indicateur-bg { background-color: #e8f5e9; font-style: italic; font-size: 0.9em; }
+    .indicateur-cell { font-weight: normal; font-style: italic; font-size: 0.9em; }
 
     .hierarchy-row { font-weight: bold; }
     .sortable { cursor: pointer; }

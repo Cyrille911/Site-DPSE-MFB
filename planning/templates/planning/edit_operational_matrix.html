@@ -1,0 +1,154 @@
+{% extends "index.html" %}
+{% load planning_filters %}
+
+{% block title %}
+Modifier la Matrice Opérationnelle - {{ plan.titre }} - {{ annee }}
+{% endblock %}
+
+{% block content %}
+<div class="container mt-5">
+    <h2 class="text-center mb-3 text-orange fw-bold animate-fade-in">{{ plan.titre }}<br><br>Modifier la Matrice Opérationnelle - {{ annee }}</h2>
+    <p class="text-center text-muted mb-4 animate-fade-in">
+        Décochez les éléments qui ne seront pas suivis en {{ annee }}. Les éléments retirés (et leurs sous-éléments) n'apparaîtront plus dans
+        la matrice opérationnelle {{ annee }} ni dans le calcul du taux de réalisation. Le plan d'actions stratégique et la matrice globale sur la période restent inchangés.
+        Un élément retiré peut être réintégré à tout moment en le cochant à nouveau.
+    </p>
+
+    {% if messages %}
+        {% for message in messages %}
+            <div class="alert {% if message.tags == 'success' %}alert-success{% else %}alert-danger{% endif %}" role="alert">{{ message }}</div>
+        {% endfor %}
+    {% endif %}
+
+    <form method="POST" id="edit-matrix-form" class="animate-slide-up">
+        {% csrf_token %}
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <div>
+                <span class="badge bg-secondary fs-6">Retirés du suivi {{ annee }} : <span id="nb-exclus">{{ nb_exclus }}</span></span>
+            </div>
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="tout-cocher">Tout suivre</button>
+                <button type="submit" class="btn btn-success fw-bold">Enregistrer la matrice {{ annee }}</button>
+                <a href="{% url 'track_execution_detail' plan.id %}?annee={{ annee }}" class="btn btn-secondary">Annuler</a>
+            </div>
+        </div>
+
+        <div class="table-container shadow-lg rounded">
+            <div class="scrollable-table">
+                <table class="table table-bordered mb-0" id="matrix-edit-table">
+                    <thead class="bg-orange text-white">
+                        <tr>
+                            <th style="width: 90px;">Suivi {{ annee }}</th>
+                            <th style="width: 180px;">Référence</th>
+                            <th>Intitulé</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for ligne in lignes %}
+                            <tr class="niveau-{{ ligne.niveau }} {% if ligne.exclu or ligne.herite %}ligne-exclue{% endif %}" data-niveau="{{ ligne.niveau }}" data-id="{{ ligne.id }}">
+                                <td class="text-center">
+                                    <input type="hidden" name="{{ ligne.niveau }}_ids" value="{{ ligne.id }}">
+                                    <input type="checkbox" class="form-check-input suivi-checkbox" name="suivi_{{ ligne.niveau }}" value="{{ ligne.id }}"
+                                           {% if not ligne.exclu %}checked{% endif %} {% if ligne.herite %}disabled{% endif %}>
+                                </td>
+                                <td class="fw-bold">{{ ligne.reference }}</td>
+                                <td>{{ ligne.titre }}</td>
+                            </tr>
+                        {% empty %}
+                            <tr><td colspan="3" class="text-center text-muted py-4">Aucun élément dans ce plan.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="text-center mt-4">
+            <button type="submit" class="btn btn-success btn-lg px-5 fw-bold">Enregistrer la matrice {{ annee }}</button>
+        </div>
+    </form>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const NIVEAUX = ['axe', 'effet', 'produit', 'action', 'activite'];
+    const rows = Array.from(document.querySelectorAll('#matrix-edit-table tbody tr[data-niveau]'));
+    const nbExclus = document.getElementById('nb-exclus');
+
+    // Les descendants d'une ligne sont les lignes suivantes de niveau strictement plus profond, jusqu'à la prochaine ligne de niveau <= au sien
+    function descendants(index) {
+        const prof = NIVEAUX.indexOf(rows[index].dataset.niveau);
+        const res = [];
+        for (let i = index + 1; i < rows.length && NIVEAUX.indexOf(rows[i].dataset.niveau) > prof; i++) res.push(rows[i]);
+        return res;
+    }
+
+    function rafraichir() {
+        let exclus = 0;
+        rows.forEach((row, i) => {
+            const cb = row.querySelector('.suivi-checkbox');
+            // Hérité si un ancêtre est décoché : on le détermine en remontant
+            let herite = false;
+            let prof = NIVEAUX.indexOf(row.dataset.niveau);
+            for (let j = i - 1; j >= 0 && prof > 0; j--) {
+                const pj = NIVEAUX.indexOf(rows[j].dataset.niveau);
+                if (pj < prof) {
+                    // rows[j] est l'ancêtre le plus proche à ce niveau ; on ne considère ensuite que des niveaux plus hauts
+                    prof = pj;
+                    if (!rows[j].querySelector('.suivi-checkbox').checked) { herite = true; break; }
+                }
+            }
+            cb.disabled = herite;
+            row.classList.toggle('ligne-exclue', herite || !cb.checked);
+            if (!herite && !cb.checked) exclus++;
+        });
+        nbExclus.textContent = exclus;
+    }
+
+    rows.forEach((row, i) => {
+        row.querySelector('.suivi-checkbox').addEventListener('change', rafraichir);
+    });
+
+    document.getElementById('tout-cocher').addEventListener('click', () => {
+        rows.forEach(row => { row.querySelector('.suivi-checkbox').checked = true; });
+        rafraichir();
+    });
+
+    // Les cases désactivées ne sont pas envoyées : avant soumission, on les réactive (leur valeur est sans effet
+    // puisque l'ancêtre est retiré, mais garder une case cochée permet une réintégration propre de l'ancêtre)
+    document.getElementById('edit-matrix-form').addEventListener('submit', () => {
+        rows.forEach(row => { row.querySelector('.suivi-checkbox').disabled = false; });
+    });
+
+    rafraichir();
+});
+</script>
+{% endblock %}
+
+{% block style %}
+<style>
+    .text-orange { color: #ff6200 !important; }
+    .bg-orange { background: #ff6200 !important; }
+    .fw-bold { font-weight: bold; }
+    .table-container { border-radius: 15px; overflow: hidden; background: #fff; border: 3px solid #ff6200; }
+    .scrollable-table { max-height: 70vh; overflow-y: auto; }
+    .table thead th { position: sticky; top: 0; z-index: 5; background: #ff6200; color: white; border: 2px solid black !important; text-align: center; }
+    .table td { vertical-align: middle; border: 1px solid #ffd2b8; }
+    .niveau-axe td { background: #343a40; color: #fff; font-weight: bold; }
+    .niveau-effet td { background: #d4edda; padding-left: 1.5rem; }
+    .niveau-produit td { background: #fff3cd; padding-left: 2.5rem; }
+    .niveau-action td { background: #d1ecf1; padding-left: 3.5rem; }
+    .niveau-activite td { background: #fff; padding-left: 4.5rem; }
+    .niveau-axe td:first-child, .niveau-effet td:first-child, .niveau-produit td:first-child,
+    .niveau-action td:first-child, .niveau-activite td:first-child { padding-left: 0.5rem; }
+    .ligne-exclue td { opacity: 0.45; text-decoration: line-through; }
+    .ligne-exclue td:first-child { text-decoration: none; opacity: 1; }
+    .suivi-checkbox { width: 1.3em; height: 1.3em; cursor: pointer; }
+    .suivi-checkbox:disabled { cursor: not-allowed; }
+    .btn-success { background: #28a745; border: none; border-radius: 25px; }
+    .btn-secondary { background: #6c757d; border: none; border-radius: 25px; }
+    .animate-fade-in { animation: fadeIn 1s ease-in-out forwards; }
+    .animate-slide-up { animation: slideUp 0.8s ease-in-out forwards; }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+</style>
+{% endblock %}

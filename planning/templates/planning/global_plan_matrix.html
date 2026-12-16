@@ -1,0 +1,302 @@
+{% extends "index.html" %}
+{% load planning_filters %}
+
+{% block title %}
+Matrice de Suivi du Plan Global - {{ plan.titre }} - {{ annee_debut }}–{{ annee_fin }}
+{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <h2 class="text-center mb-3 text-orange fw-bold animate-fade-in">Matrice de Suivi du Plan Global<br>{{ plan.titre }} — {{ annee_debut }}–{{ annee_fin }}</h2>
+    <p class="text-center text-muted mb-4 animate-fade-in">
+        Ensemble des éléments du plan d'actions stratégique sur toute la période, indépendamment des matrices opérationnelles annuelles.
+        Le statut consolidé d'une activité est « Réalisée » dès qu'elle est réalisée une année ; sinon c'est son dernier statut renseigné.
+    </p>
+
+    <div class="table-container mx-0 animate-slide-up">
+        <div class="table-horizontal-container">
+            <table class="unfixed-table" id="matrix-table">
+                <thead>
+                    <tr id="table-header-top">
+                        <th rowspan="2" class="fixed-column">Référence</th>
+                        <th rowspan="2">Intitulé</th>
+                        <th rowspan="2">Nature d'activité</th>
+                        <th colspan="4">Indicateur</th>
+                        <th rowspan="2">Structure</th>
+                        <th rowspan="2">Statut consolidé</th>
+                        <th colspan="{{ annees|length }}">Statut par année</th>
+                        <th rowspan="2">Programme</th>
+                        <th rowspan="2">Coût {{ annee_debut }}–{{ annee_fin }} (en millions)</th>
+                    </tr>
+                    <tr id="table-header-bottom">
+                        <th>Libellé</th>
+                        <th>Référence {{ annee_debut }}</th>
+                        <th>Cible {{ annee_fin }}</th>
+                        <th>Réalisation {{ annee_fin }}</th>
+                        {% for a in annees %}<th>{{ a }}</th>{% endfor %}
+                    </tr>
+                </thead>
+                <tbody id="matrix-table-body">
+                    {# Largeur totale : 11 colonnes fixes + une par année #}
+                    <tr class="hierarchy-row impact-row"><td class="impact-bg" colspan="{{ annees|length|add:11 }}">Impact : {{ impact }}</td></tr>
+                    {% for axe in axes %}
+                        <tr class="hierarchy-row axe-row" data-ref="{{ axe.reference }}" data-titre="{{ axe.titre }}">
+                            <td class="axe-bg">Axe {{ axe.reference }}</td>
+                            <td class="axe-bg" colspan="{{ annees|length|add:9 }}">{{ axe.titre }}</td>
+                            <td class="axe-bg">{{ axe.cout }}</td>
+                        </tr>
+                        {% for effet in axe.effets %}
+                            {% if effet.indicateurs %}
+                                {# Indicateurs dans les colonnes "Indicateur" (référence de départ, cible de clôture) ; autres cellules fusionnées sur tous les indicateurs #}
+                                {% for ind in effet.indicateurs %}
+                                    <tr class="hierarchy-row effet-row {% if not forloop.first %}indicateur-suite{% endif %}" {% if forloop.first %}data-ref="{{ effet.reference }}" data-titre="{{ effet.titre }}"{% endif %}>
+                                        {% if forloop.first %}
+                                            <td class="effet-bg" rowspan="{{ effet.indicateurs|length }}">Effet {{ effet.reference }}</td>
+                                            <td class="effet-bg" rowspan="{{ effet.indicateurs|length }}" colspan="2">{{ effet.titre }}</td>
+                                        {% endif %}
+                                        <td class="effet-bg indicateur-cell">{{ ind.label }}</td>
+                                        <td class="effet-bg indicateur-cell">{{ ind.reference|default:'—' }}</td>
+                                        <td class="effet-bg indicateur-cell">{{ ind.cible_fin|default:'—' }}</td>
+                                        <td class="effet-bg indicateur-cell">—</td>
+                                        {% if forloop.first %}
+                                            <td class="effet-bg" rowspan="{{ effet.indicateurs|length }}" colspan="{{ annees|length|add:3 }}"></td>
+                                            <td class="effet-bg" rowspan="{{ effet.indicateurs|length }}">{{ effet.cout }}</td>
+                                        {% endif %}
+                                    </tr>
+                                {% endfor %}
+                            {% else %}
+                                <tr class="hierarchy-row effet-row" data-ref="{{ effet.reference }}" data-titre="{{ effet.titre }}">
+                                    <td class="effet-bg">Effet {{ effet.reference }}</td>
+                                    <td class="effet-bg" colspan="{{ annees|length|add:9 }}">{{ effet.titre }}</td>
+                                    <td class="effet-bg">{{ effet.cout }}</td>
+                                </tr>
+                            {% endif %}
+                            {% for produit in effet.produits %}
+                                {% if produit.indicateurs %}
+                                    {% for ind in produit.indicateurs %}
+                                        <tr class="hierarchy-row produit-row {% if not forloop.first %}indicateur-suite{% endif %}">
+                                            {% if forloop.first %}
+                                                <td class="produit-bg" rowspan="{{ produit.indicateurs|length }}">Produit {{ produit.reference }}</td>
+                                                <td class="produit-bg" rowspan="{{ produit.indicateurs|length }}" colspan="2">{{ produit.titre }}</td>
+                                            {% endif %}
+                                            <td class="produit-bg indicateur-cell">{{ ind.label }}</td>
+                                            <td class="produit-bg indicateur-cell">{{ ind.reference|default:'—' }}</td>
+                                            <td class="produit-bg indicateur-cell">{{ ind.cible_fin|default:'—' }}</td>
+                                            <td class="produit-bg indicateur-cell">—</td>
+                                            {% if forloop.first %}
+                                                <td class="produit-bg" rowspan="{{ produit.indicateurs|length }}" colspan="{{ annees|length|add:3 }}"></td>
+                                                <td class="produit-bg" rowspan="{{ produit.indicateurs|length }}">{{ produit.cout }}</td>
+                                            {% endif %}
+                                        </tr>
+                                    {% endfor %}
+                                {% else %}
+                                    <tr class="hierarchy-row produit-row">
+                                        <td class="produit-bg">Produit {{ produit.reference }}</td>
+                                        <td class="produit-bg" colspan="{{ annees|length|add:9 }}">{{ produit.titre }}</td>
+                                        <td class="produit-bg">{{ produit.cout }}</td>
+                                    </tr>
+                                {% endif %}
+                                {% for action in produit.actions %}
+                                    <tr class="hierarchy-row action-row">
+                                        <td class="action-bg">Action {{ action.reference }}</td>
+                                        <td class="action-bg" colspan="{{ annees|length|add:9 }}">{{ action.titre }}</td>
+                                        <td class="action-bg">{{ action.cout }}</td>
+                                    </tr>
+                                    {% for activite in action.activites %}
+                                        <tr class="activity-row" data-effet="{{ effet.reference }}">
+                                            <td class="activite-bg">Activité {{ activite.reference }}</td>
+                                            <td class="activite-bg">{{ activite.titre }}</td>
+                                            <td class="activite-bg">{{ activite.type }}</td>
+                                            <td class="activite-bg">{{ activite.indicateur_label }}</td>
+                                            <td class="activite-bg">{{ activite.indicateur_reference }}</td>
+                                            <td class="activite-bg">{{ activite.cible_fin|default:'—' }}</td>
+                                            <td class="activite-bg">{{ activite.realisation_fin|default:'—' }}</td>
+                                            <td class="activite-bg">{{ activite.structure }}</td>
+                                            <td class="activite-bg statut-cell"><span class="statut-valeur">{{ activite.status }}</span></td>
+                                            {% for s in activite.statuts_annees %}<td class="activite-bg statut-annee">{{ s }}</td>{% endfor %}
+                                            <td class="activite-bg">{{ activite.programme }}</td>
+                                            <td class="activite-bg">{{ activite.cout }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                {% endfor %}
+                            {% endfor %}
+                        {% endfor %}
+                    {% empty %}
+                        <tr><td colspan="{{ annees|length|add:11 }}" class="text-center">Aucune donnée trouvée</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Statuts consolidés par axe et par effet sur la période -->
+    <div class="stats-and-download-container mx-0 animate-fade-in">
+        <div class="stats-container">
+            <h3>Statut consolidé des activités par axe et par effet - {{ annee_debut }}–{{ annee_fin }}</h3>
+            <p>Activités : <span id="total-rows">0</span> au total</p>
+            <div class="table-responsive">
+                <table id="cross-table" class="stats-table">
+                    <thead><tr><th>Axe / Effet</th><th>Total</th></tr></thead>
+                    <tbody id="cross-table-body"></tbody>
+                    <tfoot><tr id="cross-table-footer"><th>Total</th></tr></tfoot>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="text-center mt-4 mb-4 animate-fade-in">
+        {% if user.role == 'point_focal' or user.role == 'responsable' %}
+            <a href="{% url 'pao_list' plan.id %}" class="btn btn-orange btn-lg px-5 py-2 fw-bold me-3">Liste des PAO</a>
+        {% elif user.role == 'cabinet' %}
+            <a href="{% url 'hierarchy_review' plan.id %}" class="btn btn-orange btn-lg px-5 py-2 fw-bold me-3">Liste des PAO</a>
+        {% elif user.role == 'suiveur_evaluateur' %}
+            <a href="{% url 'track_execution_list' plan.id %}" class="btn btn-orange btn-lg px-5 py-2 fw-bold me-3">Liste des PAO</a>
+        {% endif %}
+        <button id="download-excel-btn" class="btn btn-success btn-lg px-5 py-2 fw-bold">Télécharger Excel</button>
+    </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const tableBody = document.getElementById('matrix-table-body');
+    const crossTable = document.getElementById('cross-table');
+    const crossTableBody = document.getElementById('cross-table-body');
+    const crossTableFooter = document.getElementById('cross-table-footer');
+    const STATUTS = ['Non entamée', 'En cours', 'Réalisée', 'Non réalisée', 'Reprogrammée', 'Supprimée'];
+
+    const titresAxes = {}, titresEffets = {};
+    tableBody.querySelectorAll('tr.axe-row').forEach(tr => titresAxes[tr.dataset.ref] = tr.dataset.titre);
+    tableBody.querySelectorAll('tr.effet-row').forEach(tr => titresEffets[tr.dataset.ref] = tr.dataset.titre);
+
+    function comparerReferences(a, b) {
+        const pa = a.split('.').map(Number), pb = b.split('.').map(Number);
+        return pa[0] - pb[0] || pa[1] - pb[1];
+    }
+
+    function updateCrossTable() {
+        const activites = Array.from(tableBody.querySelectorAll('tr.activity-row'));
+        document.getElementById('total-rows').textContent = activites.length;
+
+        const crossData = {}, autres = new Set();
+        activites.forEach(row => {
+            const ref = row.dataset.effet;
+            const statut = (row.querySelector('.statut-valeur')?.textContent || '').trim() || 'Non entamée';
+            if (!STATUTS.includes(statut)) autres.add(statut);
+            crossData[ref] = crossData[ref] || {};
+            crossData[ref][statut] = (crossData[ref][statut] || 0) + 1;
+        });
+        const colonnes = [...STATUTS, ...autres];
+
+        crossTable.querySelector('thead tr').innerHTML =
+            '<th>Axe / Effet</th>' + colonnes.map(s => `<th>${s}</th>`).join('') + '<th>Total</th><th>Taux de réalisation</th>';
+
+        function ligne(libelle, compte, classe) {
+            const total = colonnes.reduce((s, c) => s + (compte[c] || 0), 0);
+            const taux = total ? Math.round(100 * (compte['Réalisée'] || 0) / total) : 0;
+            const tr = document.createElement('tr');
+            if (classe) tr.className = classe;
+            tr.innerHTML = `<td>${libelle}</td>` + colonnes.map(c => `<td>${compte[c] || 0}</td>`).join('') + `<td>${total}</td><td>${taux} %</td>`;
+            crossTableBody.appendChild(tr);
+        }
+
+        crossTableBody.innerHTML = '';
+        const refs = Object.keys(crossData).sort(comparerReferences);
+        [...new Set(refs.map(r => r.split('.')[0]))].forEach(refAxe => {
+            const refsEffets = refs.filter(r => r.split('.')[0] === refAxe);
+            const compteAxe = {};
+            refsEffets.forEach(r => colonnes.forEach(c => compteAxe[c] = (compteAxe[c] || 0) + (crossData[r][c] || 0)));
+            ligne(`Axe ${refAxe}${titresAxes[refAxe] ? ' : ' + titresAxes[refAxe] : ''}`, compteAxe, 'ligne-axe');
+            refsEffets.forEach(r => ligne(`Effet ${r}${titresEffets[r] ? ' : ' + titresEffets[r] : ''}`, crossData[r], 'ligne-effet'));
+        });
+        if (refs.length === 0) crossTableBody.innerHTML = `<tr><td colspan="${colonnes.length + 3}" class="text-center">Aucune activité</td></tr>`;
+
+        const totaux = colonnes.map(c => refs.reduce((s, r) => s + (crossData[r][c] || 0), 0));
+        const grandTotal = totaux.reduce((s, n) => s + n, 0);
+        const tauxGlobal = grandTotal ? Math.round(100 * totaux[STATUTS.indexOf('Réalisée')] / grandTotal) : 0;
+        crossTableFooter.innerHTML = '<th>Total</th>' + totaux.map(n => `<td>${n}</td>`).join('') + `<td>${grandTotal}</td><td>${tauxGlobal} %</td>`;
+    }
+
+    // Export Excel : grille virtuelle avec fusions pour respecter rowspan/colspan
+    function tableVersFeuille(table) {
+        const data = [], merges = [], occupe = {};
+        Array.from(table.querySelectorAll('tr')).forEach((tr, r) => {
+            data[r] = data[r] || [];
+            let c = 0;
+            Array.from(tr.cells).forEach(cell => {
+                while (occupe[`${r},${c}`]) c++;
+                const rs = parseInt(cell.getAttribute('rowspan') || '1', 10), cs = parseInt(cell.getAttribute('colspan') || '1', 10);
+                data[r][c] = cell.textContent.trim();
+                for (let i = 0; i < rs; i++) for (let j = 0; j < cs; j++) occupe[`${r + i},${c + j}`] = true;
+                if (rs > 1 || cs > 1) merges.push({ s: { r, c }, e: { r: r + rs - 1, c: c + cs - 1 } });
+                c += cs;
+            });
+        });
+        const ws = XLSX.utils.aoa_to_sheet(data);
+        ws['!merges'] = merges;
+        return ws;
+    }
+
+    document.getElementById('download-excel-btn').addEventListener('click', () => {
+        try {
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, tableVersFeuille(document.getElementById('matrix-table')), 'Matrice globale');
+            XLSX.utils.book_append_sheet(wb, tableVersFeuille(crossTable), 'Stats');
+            XLSX.writeFile(wb, `Matrice_globale_{{ annee_debut }}_{{ annee_fin }}.xlsx`);
+        } catch (e) {
+            console.error('Erreur lors de la génération Excel :', e);
+            alert('Erreur lors du téléchargement du fichier Excel.');
+        }
+    });
+
+    updateCrossTable();
+});
+</script>
+{% endblock %}
+
+{% block style %}
+<style>
+    .text-orange { color: #ff6200 !important; }
+    .fw-bold { font-weight: bold; }
+    .container { padding-left: 75px; padding-right: 75px; width: 100%; max-width: none; }
+
+    .table-container { border-radius: 15px; overflow: hidden; box-shadow: 0 4px 15px rgba(0,0,0,0.1); background: #fff; margin: 20px 0 40px; padding: 20px; border: 5px solid #ff6200; }
+    .table-horizontal-container { max-height: 760px; overflow: auto; border: 0.5px solid #000; border-radius: 5px; }
+    .unfixed-table { width: 100%; border-collapse: collapse; border: 0.5px solid #000 !important; }
+    th, td { border: 0.5px solid #000 !important; padding: 10px; min-width: 120px; text-align: left; }
+    thead th { position: sticky; top: 0; z-index: 30; background: #ff6200 !important; color: white !important; text-align: center; }
+    #table-header-bottom th { position: sticky; top: 38px; z-index: 29; }
+    .fixed-column:nth-child(1) { position: sticky; left: 0; z-index: 35; }
+    tr > td:first-child { position: sticky; left: 0; z-index: 15; box-shadow: 2px 0 5px rgba(0,0,0,0.1); }
+    .statut-annee { min-width: 90px; font-size: 0.9em; text-align: center; }
+
+    .impact-bg { background-color: #d1e7dd; }
+    .axe-bg { background-color: #e2d9f3; font-weight: 600; }
+    .effet-bg { background-color: #f8d7da; }
+    .produit-bg { background-color: #fff3cd; }
+    .action-bg { background-color: #cce5ff; }
+    .activite-bg { background-color: #ffffff; }
+    .hierarchy-row { font-weight: bold; }
+    .indicateur-cell { font-weight: normal; font-style: italic; font-size: 0.9em; }
+
+    .stats-and-download-container { padding: 20px; background: #f9f9f9; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+    .stats-container h3 { font-size: 18px; margin-bottom: 10px; text-align: center; }
+    .stats-table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    .stats-table th, .stats-table td { border: 1px solid #ccc; padding: 8px; text-align: center; background: white; min-width: auto; }
+    .stats-table th { background: #e0e0e0; font-weight: bold; color: inherit !important; position: static; }
+    .stats-table tfoot th, .stats-table tfoot td { background: #d0d0d0; font-weight: bold; }
+    .stats-table tr.ligne-axe td { background: #e2d9f3; font-weight: bold; }
+    .stats-table tr.ligne-axe td:first-child, .stats-table tr.ligne-effet td:first-child { text-align: left; position: static; box-shadow: none; }
+    .stats-table tr.ligne-effet td:first-child { padding-left: 24px; }
+    .table-responsive { max-height: 300px; overflow-y: auto; }
+
+    .btn-orange { background: #ff6200; color: white; border: none; border-radius: 25px; }
+    .btn-success { background: #28a745; color: white; border: none; border-radius: 25px; }
+    .btn:hover { opacity: 0.9; transform: scale(1.05); transition: all 0.3s ease; }
+
+    .animate-fade-in { animation: fadeIn 1s ease-in-out forwards; }
+    .animate-slide-up { animation: slideUp 0.8s ease-in-out forwards; }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+</style>
+{% endblock %}

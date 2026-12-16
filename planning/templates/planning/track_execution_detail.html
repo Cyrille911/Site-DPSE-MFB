@@ -36,6 +36,13 @@ Traitement des Activités - {{ plan.titre }} - {{ annee }}
                 <button type="submit" name="update_pao_status" class="btn btn-primary shadow-sm w-100 d-flex align-items-center justify-content-center">Mettre à jour</button>
             </div>
         </form>
+        <div class="text-center mt-4">
+            <a href="{% url 'edit_operational_matrix' plan.id annee %}" class="btn btn-warning shadow-sm fw-bold px-4">
+                Modifier la matrice opérationnelle {{ annee }}
+                {% if nb_exclus %}<span class="badge bg-dark ms-2">{{ nb_exclus }} retiré{{ nb_exclus|pluralize }}</span>{% endif %}
+            </a>
+            <a href="{% url 'operational_plan_matrix' plan.id annee %}" class="btn btn-outline-secondary shadow-sm fw-bold px-4 ms-2">Voir la matrice {{ annee }}</a>
+        </div>
     </div>
 
     {% if activites_by_entity %}
